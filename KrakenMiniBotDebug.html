@@ -1,0 +1,67 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Kraken MiniBot Debug</title>
+  <style>
+    body { margin: 0; font-family: monospace; background: #0b0f14; color: #dbe5ff; }
+    #log { white-space: pre-wrap; padding: 12px; font-size: 12px; max-height: 100vh; overflow-y: auto; }
+    .face { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; }
+    .speech { position: absolute; bottom: 12%; left: 50%; transform: translateX(-50%); width: 90%; text-align: center; font-weight: 600; font-size: clamp(14px, 6vw, 26px); }
+    .stats { position: absolute; top: 5%; left: 50%; transform: translateX(-50%); text-align: center; font-size: 14px; }
+    .pill { display: inline-block; margin: 2px; padding: 4px 8px; border-radius: 6px; background: rgba(255,255,255,0.08); }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <div class="stats">
+      <span class="pill" id="cpu">CPU — --°C</span>
+      <span class="pill" id="gpu">GPU — --°C</span>
+      <span class="pill" id="liq">LIQ — --°C</span>
+    </div>
+    <div class="speech" id="speech">debug mode active…</div>
+    <div id="log"></div>
+  </div>
+
+  <script>
+    const logEl = document.getElementById('log');
+    function log(msg, data) {
+      const t = new Date().toISOString().substr(11,8);
+      logEl.textContent = `[${t}] ${msg}\n` + (data ? JSON.stringify(data, null, 2) + "\n" : "") + logEl.textContent;
+    }
+
+    const cpuEl = document.getElementById('cpu');
+    const gpuEl = document.getElementById('gpu');
+    const liqEl = document.getElementById('liq');
+    const speech = document.getElementById('speech');
+
+    window.nzxt = window.nzxt || { v1: {} };
+    window.nzxt.v1 = Object.assign(window.nzxt.v1, {
+      onMonitoringDataUpdate: (data) => {
+        log("onMonitoringDataUpdate", data);
+
+        try {
+          const cpuTemps = (data.cpus || []).flatMap(c => [c.temperature, c.packageTemperature, c.tctl]).filter(n => typeof n === 'number');
+          const gpuTemps = (data.gpus || []).flatMap(g => [g.temperature, g.hotspotTemperature]).filter(n => typeof n === 'number');
+          const liqTemps = (data.kraken || []).flatMap(k => [k.liquidTemperature, k.pumpTemperature]).filter(n => typeof n === 'number');
+
+          const cMax = cpuTemps.length ? Math.max(...cpuTemps) : null;
+          const gMax = gpuTemps.length ? Math.max(...gpuTemps) : null;
+          const lAvg = liqTemps.length ? (liqTemps.reduce((a,b)=>a+b,0)/liqTemps.length) : null;
+
+          if (cMax != null) cpuEl.textContent = `CPU — ${Math.round(cMax)}°C`;
+          if (gMax != null) gpuEl.textContent = `GPU — ${Math.round(gMax)}°C`;
+          if (lAvg != null) liqEl.textContent = `LIQ — ${Math.round(lAvg)}°C`;
+
+          speech.textContent = "data received ✔";
+        } catch (err) {
+          log("parse error", err);
+        }
+      }
+    });
+
+    log("Debug mode ready. Waiting for CAM telemetry...");
+  </script>
+</body>
+</html>
