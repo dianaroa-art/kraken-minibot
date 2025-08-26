@@ -1,0 +1,246 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Kraken MiniBot</title>
+  <style>
+    :root { --bg: #0b0f14; --fg: #dbe5ff; --muted: #8693a5; --accent: #7aa2ff; }
+    html, body { height: 100%; margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, "Apple Color Emoji", "Segoe UI Emoji"; background: var(--bg); color: var(--fg); }
+    /* Layouts for the two modes */
+    .wrap { height: 100%; display: grid; place-items: center; }
+    .config { max-width: 880px; padding: 24px; display: grid; gap: 16px; }
+    .card { background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.06); border-radius: 16px; padding: 16px; box-shadow: 0 8px 40px rgba(0,0,0,0.45); }
+    .row { display: grid; grid-template-columns: 1fr; gap: 12px; }
+    label { font-size: 14px; color: var(--muted); }
+    input[type="text"], textarea, select { width: 100%; border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; padding: 12px 14px; background: rgba(255,255,255,0.03); color: var(--fg); outline: none; }
+    button { border: 1px solid rgba(255,255,255,0.10); background: linear-gradient(180deg, rgba(255,255,255,0.06), rgba(255,255,255,0.02)); color: var(--fg); border-radius: 12px; padding: 10px 14px; cursor: pointer; }
+    .hint { color: var(--muted); font-size: 12px; }
+
+    /* Kraken display mode */
+    .kraken { width: 100%; height: 100%; display: grid; place-items: center; position: relative; overflow: hidden; }
+    .face { position: absolute; width: 74%; aspect-ratio: 1/1; border-radius: 50%; background: radial-gradient(circle at 30% 30%, rgba(122,162,255,0.18), rgba(122,162,255,0.05) 50%, transparent 65%),
+                              radial-gradient(circle at 70% 70%, rgba(122,162,255,0.14), rgba(122,162,255,0.03) 52%, transparent 65%);
+            border: 1px solid rgba(255,255,255,0.06); box-shadow: inset 0 0 40px rgba(0,0,0,0.35); display: grid; place-items: center; }
+    .eyes { width: 60%; display: flex; justify-content: space-between; }
+    .eye { width: 24%; aspect-ratio: 1/1; background: #e6efff; border-radius: 50%; position: relative; overflow: hidden; }
+    .pupil { position: absolute; left: 50%; top: 50%; width: 42%; aspect-ratio: 1/1; transform: translate(-50%, -50%); background: #111827; border-radius: 50%; }
+    .mouth { position: absolute; bottom: 18%; left: 50%; transform: translateX(-50%); width: 40%; height: 9%; border-radius: 999px; background: #111827; overflow: hidden; transition: height 120ms ease, width 120ms ease; }
+    .mouth.speaking { height: 18%; width: 48%; }
+
+    .speech { position: absolute; bottom: 8%; left: 50%; transform: translateX(-50%); width: 88%; text-align: center; font-weight: 600; font-size: clamp(16px, 6.5vw, 28px); text-shadow: 0 2px 10px rgba(0,0,0,0.45); }
+
+    .stats { position: absolute; top: 6%; left: 50%; transform: translateX(-50%); display: grid; gap: 4px; text-align: center; font-size: clamp(12px, 3.5vw, 18px); color: #a8b3c7; }
+    .pill { display: inline-block; padding: 6px 10px; border-radius: 999px; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.08); color: #dbe5ff; }
+
+    .ring { position: absolute; inset: 0; border-radius: 50%; pointer-events: none; box-shadow: 0 0 0 10px rgba(122,162,255,0.08), 0 0 0 24px rgba(122,162,255,0.04); }
+
+    .footer { text-align: center; font-size: 12px; color: var(--muted); }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace; }
+  </style>
+</head>
+<body>
+  <div id="app" class="wrap"></div>
+
+  <script>
+    const params = new URLSearchParams(location.search);
+    const isKraken = params.get('kraken') === '1';
+
+    // Defaults for non-CAM preview
+    const defaults = { width: 640, height: 640, shape: 'circle', targetFps: 60 };
+    const env = (window.nzxt && window.nzxt.v1) ? window.nzxt.v1 : defaults;
+
+    // Config state shared via localStorage
+    const KEY = 'minibot.config.v1';
+    const loadConfig = () => {
+      try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; }
+    };
+    const saveConfig = (cfg) => localStorage.setItem(KEY, JSON.stringify(cfg));
+
+    const defaultMessages = [
+      "hi, i'm your kraken minibot ✨",
+      "drink water & ship product",
+      "fps up, temps down",
+      "remember to stretch",
+      "you got this 💪"
+    ];
+
+    const defaultCfg = {
+      messages: defaultMessages,
+      rotateSeconds: 6,
+      showStats: true,
+      eyeTrack: true
+    };
+
+    const state = Object.assign({}, defaultCfg, loadConfig());
+
+    // UTIL
+    const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+    // RENDERERS
+    const $app = document.getElementById('app');
+
+    function renderConfig() {
+      document.title = 'Kraken MiniBot – Config';
+      $app.innerHTML = `
+        <div class="config">
+          <div class="card">
+            <h2>Kraken MiniBot</h2>
+            <p class="hint">A playful, glanceable assistant for your NZXT Kraken Elite display. Configure below, then enable <span class="mono">Web Integration</span> in NZXT CAM. This page live-syncs with the display via <span class="mono">localStorage</span>.</p>
+          </div>
+
+          <div class="card row">
+            <div>
+              <label>Messages (one per line)</label>
+              <textarea id="msg" rows="8" placeholder="Type lines...">${state.messages.join('\n')}</textarea>
+              <div class="hint">Tips: Keep it short for readability on a circular screen.</div>
+            </div>
+            <div class="row">
+              <div>
+                <label>Rotate every (seconds)</label>
+                <input id="rot" type="text" inputmode="numeric" value="${state.rotateSeconds}" />
+              </div>
+              <div>
+                <label>Show system stats</label>
+                <select id="stats">
+                  <option value="true" ${state.showStats ? 'selected' : ''}>Enabled</option>
+                  <option value="false" ${!state.showStats ? 'selected' : ''}>Disabled</option>
+                </select>
+              </div>
+              <div>
+                <label>Eye tracking</label>
+                <select id="eye">
+                  <option value="true" ${state.eyeTrack ? 'selected' : ''}>Enabled</option>
+                  <option value="false" ${!state.eyeTrack ? 'selected' : ''}>Disabled</option>
+                </select>
+              </div>
+            </div>
+            <div class="row">
+              <button id="save">Save & Sync</button>
+              <div class="hint">This instantly updates the Kraken display if Web Integration is enabled in CAM.</div>
+            </div>
+          </div>
+
+          <div class="footer">Need to preview? Append <span class="mono">?kraken=1</span> to the URL to simulate the round display.</div>
+        </div>
+      `;
+
+      document.getElementById('save').onclick = () => {
+        const msgs = document.getElementById('msg').value.split('\n').map(s => s.trim()).filter(Boolean);
+        state.messages = msgs.length ? msgs : defaultMessages;
+        state.rotateSeconds = Math.max(2, parseInt(document.getElementById('rot').value || '6', 10));
+        state.showStats = document.getElementById('stats').value === 'true';
+        state.eyeTrack = document.getElementById('eye').value === 'true';
+        saveConfig(state);
+        // Trigger storage event for Kraken Browser
+        localStorage.setItem(KEY + '.ts', String(Date.now()));
+      };
+    }
+
+    function renderKraken() {
+      document.title = 'Kraken MiniBot';
+      const w = env.width || defaults.width;
+      const h = env.height || defaults.height;
+
+      $app.innerHTML = `
+        <div class="kraken" style="width:${w}px; height:${h}px">
+          <div class="ring"></div>
+          <div class="face">
+            <div class="eyes">
+              <div class="eye"><div class="pupil" id="p1"></div></div>
+              <div class="eye"><div class="pupil" id="p2"></div></div>
+            </div>
+            <div class="mouth" id="mouth"></div>
+          </div>
+          <div class="stats" id="stats" style="display:${state.showStats ? 'grid' : 'none'}">
+            <span class="pill" id="cpu">CPU — --°C</span>
+            <span class="pill" id="gpu">GPU — --°C</span>
+            <span class="pill" id="liq">LIQ — --°C</span>
+          </div>
+          <div class="speech" id="speech">${(state.messages && state.messages[0]) || defaultMessages[0]}</div>
+        </div>
+      `;
+
+      // Message rotator + mouth animation
+      const speech = document.getElementById('speech');
+      const mouth = document.getElementById('mouth');
+      let i = 0;
+      setInterval(() => {
+        i = (i + 1) % state.messages.length;
+        speech.textContent = state.messages[i];
+        mouth.classList.add('speaking');
+        setTimeout(() => mouth.classList.remove('speaking'), 700);
+      }, (state.rotateSeconds || 6) * 1000);
+
+      // Eye tracking toward cursor (config preview) or toward temps (on device)
+      const p1 = document.getElementById('p1');
+      const p2 = document.getElementById('p2');
+      function aim(x, y) {
+        const dx = clamp((x - 0.5) * 16, -10, 10);
+        const dy = clamp((y - 0.5) * 16, -10, 10);
+        p1.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
+        p2.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
+      }
+
+      if (state.eyeTrack) {
+        if (!isKraken) {
+          window.addEventListener('mousemove', (e) => {
+            const r = $app.getBoundingClientRect();
+            aim((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
+          });
+        }
+      }
+
+      // Live updates from localStorage (config changes)
+      window.addEventListener('storage', (ev) => {
+        if (ev.key === KEY || ev.key === KEY + '.ts') {
+          Object.assign(state, defaultCfg, loadConfig());
+          // Update visibility & interval text immediately
+          document.getElementById('stats').style.display = state.showStats ? 'grid' : 'none';
+        }
+      });
+
+      // NZXT CAM monitoring data hook (CAM >= 4.50)
+      window.nzxt = window.nzxt || { v1: {} };
+      window.nzxt.v1 = Object.assign(window.nzxt.v1, {
+        onMonitoringDataUpdate: (data) => {
+          try {
+            // Try to find the hottest CPU/GPU temp and liquid temp if available
+            const cpuTemps = (data.cpus || []).flatMap(c => [c.temperature, c.packageTemperature, c.tctl]).filter(n => typeof n === 'number');
+            const gpuTemps = (data.gpus || []).flatMap(g => [g.temperature, g.hotspotTemperature]).filter(n => typeof n === 'number');
+            const liqTemps = (data.kraken || []).flatMap(k => [k.liquidTemperature, k.pumpTemperature]).filter(n => typeof n === 'number');
+
+            const cMax = cpuTemps.length ? Math.max(...cpuTemps) : null;
+            const gMax = gpuTemps.length ? Math.max(...gpuTemps) : null;
+            const lAvg = liqTemps.length ? (liqTemps.reduce((a,b)=>a+b,0)/liqTemps.length) : null;
+
+            const cpuEl = document.getElementById('cpu');
+            const gpuEl = document.getElementById('gpu');
+            const liqEl = document.getElementById('liq');
+            if (cpuEl && cMax != null) cpuEl.textContent = `CPU — ${Math.round(cMax)}°C`;
+            if (gpuEl && gMax != null) gpuEl.textContent = `GPU — ${Math.round(gMax)}°C`;
+            if (liqEl && lAvg != null) liqEl.textContent = `LIQ — ${Math.round(lAvg)}°C`;
+
+            // Eye tracking toward the hottest component
+            if (state.eyeTrack) {
+              const hot = Math.max(cMax ?? -Infinity, gMax ?? -Infinity);
+              const t = clamp((hot - 35) / 45, 0, 1); // normalize roughly 35–80°C
+              aim(0.5 + (t - 0.5) * 0.6, 0.45 + (t - 0.5) * 0.5);
+            }
+
+            // Mouth opens a bit when CPU spikes
+            const cpuSpike = cMax != null ? clamp((cMax - 40) / 40, 0, 1) : 0;
+            mouth.style.height = `${9 + cpuSpike * 12}%`;
+          } catch {}
+        }
+      });
+    }
+
+    if (isKraken) {
+      renderKraken();
+    } else {
+      renderConfig();
+    }
+  </script>
+</body>
+</html>
